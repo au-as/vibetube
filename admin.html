@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VibeTube — Admin</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><a class="logo" href="index.html">VIBE<span>TUBE</span></a><span class="admin-tag">ADMIN CONSOLE</span><a class="btn outline" href="index.html">View user site ↗</a></header>
+<main class="admin-main">
+<section id="loginCard" class="login-card"><p class="eyebrow">RESTRICTED AREA</p><h1>Admin sign in</h1><p class="muted">Sign in using the admin email and password you created in Supabase Authentication.</p>
+<form id="loginForm"><label>Admin email</label><input id="email" type="email" required autocomplete="username" placeholder="Your Supabase auth email"><label>Password</label><input id="password" type="password" required autocomplete="current-password" placeholder="Your Supabase auth password"><button class="btn wide" id="loginBtn">Sign in</button><div id="loginStatus" class="status"></div></form></section>
+<section id="dashboard" hidden>
+<div class="dash-head"><div><p class="eyebrow">CONTROL CENTER</p><h1>Admin dashboard</h1><p class="muted" id="signedInAs"></p></div><button class="btn secondary" onclick="signOut()">Sign out</button></div>
+<div class="stats"><div><span id="totalCount">0</span><small>Videos in catalogue</small></div><div><span>Cloud</span><small>Supabase storage</small></div></div>
+<div class="notice">Uploads are stored in your Supabase <b>videos</b> bucket. Published videos are visible to visitors on every device. Keep individual uploads within your Supabase storage limits.</div>
+<div class="admin-columns" style="margin-top:18px">
+<section class="panel"><h2 id="formHeading">Publish a video</h2>
+<form id="videoForm"><label>Video title *</label><input id="title" maxlength="100" required placeholder="Enter a clear title"><label>Description</label><textarea id="description" rows="3" placeholder="Optional description"></textarea><label>Category</label><select id="cat"><option>Entertainment</option><option>Lifestyle</option><option>Sports</option><option>Education</option></select><label>Video file <span class="muted">(required for new upload)</span></label><input id="videoFile" type="file" accept="video/mp4,video/webm,video/ogg,video/quicktime,video/*"><label>Thumbnail image (optional)</label><input id="thumbFile" type="file" accept="image/*"><label style="display:flex;align-items:center;gap:9px"><input id="published" type="checkbox" checked style="width:auto"> Publish immediately</label><button class="btn wide" id="saveBtn">Upload and publish</button><button type="button" class="btn secondary wide" id="cancelEdit" hidden onclick="resetForm()">Cancel edit</button><div id="formStatus" class="status"></div></form></section>
+<section class="panel"><div class="section-head"><h2>Manage videos</h2><button class="btn secondary" onclick="loadAdminVideos()">Refresh</button></div><div id="adminList" class="admin-list"></div></section>
+</div></section>
+<footer>VibeTube admin · This panel uses Supabase Auth and database/storage row-level security.</footer></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="config.js"></script><script src="app.js"></script>
+<script>
+let editing=null, currentUser=null;
+const $=id=>document.getElementById(id);
+function setStatus(id,msg,kind=''){const el=$(id);el.textContent=msg;el.className='status '+kind}
+function showDashboard(user){currentUser=user;$('loginCard').hidden=true;$('dashboard').hidden=false;$('signedInAs').textContent='Signed in: '+user.email;loadAdminVideos()}
+async function verifyAndShow(session){
+ if(!session){$('loginCard').hidden=false;$('dashboard').hidden=true;return}
+ if(session.user.id!==VIBE.adminUserId){await db.auth.signOut();setStatus('loginStatus','This account is not authorized as the VibeTube admin.','error');return}
+ showDashboard(session.user);
+}
+$('loginForm').addEventListener('submit',async e=>{
+ e.preventDefault();$('loginBtn').disabled=true;setStatus('loginStatus','Signing in…');
+ const {data,error}=await db.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});
+ $('loginBtn').disabled=false;
+ if(error){setStatus('loginStatus',error.message,'error');return}
+ if(data.user.id!==VIBE.adminUserId){await db.auth.signOut();setStatus('loginStatus','This account is not the configured admin account.','error');return}
+ setStatus('loginStatus','Login successful.','success');showDashboard(data.user);
+});
+async function signOut(){await db.auth.signOut();currentUser=null;$('dashboard').hidden=true;$('loginCard').hidden=false}
+function resetForm(){editing=null;$('videoForm').reset();$('formHeading').textContent='Publish a video';$('saveBtn').textContent='Upload and publish';$('cancelEdit').hidden=true;setStatus('formStatus','')}
+function safeName(name){return name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g,'-').replace(/-+/g,'-').slice(-100)}
+async function uploadFile(file,folder){
+ if(!file)return null;
+ const path=folder+'/'+crypto.randomUUID()+'-'+safeName(file.name);
+ const {error}=await db.storage.from(VIBE.bucket).upload(path,file,{cacheControl:'3600',upsert:false,contentType:file.type||'application/octet-stream'});
+ if(error)throw error;
+ return path;
+}
+async function removePath(path){if(!path)return;const {error}=await db.storage.from(VIBE.bucket).remove([path]);if(error)console.warn('Storage cleanup issue:',error.message)}
+$('videoForm').addEventListener('submit',async e=>{
+ e.preventDefault();const video=$('videoFile').files[0],thumb=$('thumbFile').files[0];
+ if(!editing&&!video){setStatus('formStatus','Choose a video file first.','error');return}
+ if(video&&video.size>50*1024*1024){setStatus('formStatus','This demo limits each video to 50 MB. Larger uploads need resumable uploads and suitable storage limits.','error');return}
+ $('saveBtn').disabled=true;setStatus('formStatus','Uploading to cloud… please keep this tab open.');
+ let newVideoPath=null,newThumbPath=null;
+ try{
+  const old=editing;
+  if(video)newVideoPath=await uploadFile(video,'video');
+  if(thumb)newThumbPath=await uploadFile(thumb,'thumbnail');
+  const row={
+   title:$('title').value.trim(),description:$('description').value.trim(),
+   category:$('cat').value,published:$('published').checked
+  };
+  if(newVideoPath)row.storage_path=newVideoPath;
+  if(newThumbPath)row.thumbnail_path=newThumbPath;
+  if(!old){
+   if(!newVideoPath)throw new Error('Select a video file.');
+   const {error}=await db.from('videos').insert(row);if(error)throw error;
+  }else{
+   const {error}=await db.from('videos').update(row).eq('id',old.id);if(error)throw error;
+   if(newVideoPath&&old.storage_path)await removePath(old.storage_path);
+   if(newThumbPath&&old.thumbnail_path)await removePath(old.thumbnail_path);
+  }
+  resetForm();setStatus('formStatus','Video saved to Supabase successfully.','success');await loadAdminVideos();
+ }catch(err){
+  if(newVideoPath)await removePath(newVideoPath);if(newThumbPath)await removePath(newThumbPath);
+  setStatus('formStatus',err.message||'Upload failed.','error');
+ }finally{$('saveBtn').disabled=false}
+});
+async function loadAdminVideos(){
+ if(!currentUser)return;
+ const listEl=$('adminList');listEl.innerHTML='<p class="muted">Loading…</p>';
+ const {data,error}=await db.from('videos').select('*').order('created_at',{ascending:false});
+ if(error){listEl.textContent='Could not load videos: '+error.message;return}
+ $('totalCount').textContent=data.length;listEl.innerHTML='';
+ if(!data.length){listEl.innerHTML='<p class="muted">No videos uploaded yet.</p>';return}
+ data.forEach(v=>{
+  const row=document.createElement('div');row.className='admin-row';
+  const info=document.createElement('div');const title=document.createElement('b');title.textContent=v.title;
+  const meta=document.createElement('small');meta.textContent=v.category+' · '+(v.published?'Published':'Draft')+' · '+formatDate(v.created_at);info.append(title,meta);
+  const actions=document.createElement('div');actions.className='actions';
+  const edit=document.createElement('button');edit.className='mini';edit.textContent='Edit';edit.onclick=()=>editVideo(v);
+  const del=document.createElement('button');del.className='mini danger';del.textContent='Delete';del.onclick=()=>deleteVideo(v);
+  actions.append(edit,del);row.append(info,actions);listEl.append(row);
+ });
+}
+function editVideo(v){editing=v;$('title').value=v.title;$('description').value=v.description||'';$('cat').value=v.category;$('published').checked=!!v.published;$('formHeading').textContent='Edit video';$('saveBtn').textContent='Save changes';$('cancelEdit').hidden=false;setStatus('formStatus','Choose a replacement video or thumbnail only if you want to replace it.');window.scrollTo({top:0,behavior:'smooth'})}
+async function deleteVideo(v){
+ if(!confirm('Delete "'+v.title+'" from VibeTube?'))return;
+ const {error}=await db.from('videos').delete().eq('id',v.id);
+ if(error){alert('Could not delete video: '+error.message);return}
+ await removePath(v.storage_path);await removePath(v.thumbnail_path);loadAdminVideos();
+}
+db.auth.getSession().then(({data})=>verifyAndShow(data.session));
+db.auth.onAuthStateChange((_event,session)=>{if(!session){currentUser=null;$('dashboard').hidden=true;$('loginCard').hidden=false}});
+</script></body></html>

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VibeTube — Watch videos</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><a class="logo" href="index.html">VIBE<span>TUBE</span></a><input id="search" class="search" placeholder="Search videos..." oninput="render()"><a class="btn" href="admin.html">Admin</a></header>
+<nav><a class="active" href="index.html">Home</a><a href="#videos">Videos</a><span class="muted small">Public video library</span></nav>
+<main><section class="hero"><div><p class="eyebrow">VIDEO COMMUNITY</p><h1>Discover videos worth watching.</h1><p>Videos published by the VibeTube administrator, available across devices.</p></div><div style="font-size:60px;color:var(--accent);padding:0 28px">▶</div></section>
+<div class="section-head" id="videos"><h2>Explore videos</h2><select id="category" onchange="render()"><option value="All">All categories</option><option>Entertainment</option><option>Lifestyle</option><option>Sports</option><option>Education</option></select></div>
+<div id="grid" class="grid"><div class="empty">Loading videos…</div></div>
+<footer>VibeTube · Only upload and share content you own or have permission to distribute. Public videos can be viewed by anyone with access to the site.</footer></main>
+<dialog id="watchDialog"><button class="x float" onclick="closeWatch()">×</button><video id="player" controls playsinline></video><h2 id="watchTitle"></h2><p id="watchDesc" class="muted"></p></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="config.js"></script><script src="app.js"></script>
+<script>
+let currentObjectUrl=null;
+async function render(){
+ const q=document.getElementById('search').value.toLowerCase().trim(),cat=document.getElementById('category').value,grid=document.getElementById('grid');
+ try{
+  const list=await fetchPublishedVideos();
+  const shown=list.filter(v=>(cat==='All'||v.category===cat)&&v.title.toLowerCase().includes(q));
+  grid.innerHTML='';
+  if(!shown.length){grid.innerHTML='<div class="empty">No published videos yet. Please check back later.</div>';return}
+  shown.forEach(v=>{
+   const card=document.createElement('article');card.className='video-card';
+   const cover=document.createElement('div');cover.className='cover';
+   if(v.thumbnail_path){const img=document.createElement('img');img.src=publicFileUrl(v.thumbnail_path);img.alt='';cover.append(img)}else cover.innerHTML='<span>▶</span>';
+   const title=document.createElement('h3');title.textContent=v.title;
+   const meta=document.createElement('p');meta.className='muted small';meta.textContent=(v.category||'Video')+' · '+formatDate(v.created_at);
+   card.append(cover,title,meta);card.onclick=()=>watch(v);grid.append(card);
+  });
+ }catch(err){grid.innerHTML='<div class="empty">Could not load videos: '+safeText(err.message)+'<br>Check your Supabase connection and table policies.</div>'}
+}
+function watch(v){
+ const player=document.getElementById('player');
+ if(currentObjectUrl)URL.revokeObjectURL(currentObjectUrl);
+ player.src=publicFileUrl(v.storage_path);
+ document.getElementById('watchTitle').textContent=v.title;
+ document.getElementById('watchDesc').textContent=v.description||v.category||'';
+ document.getElementById('watchDialog').showModal();player.play().catch(()=>{});
+}
+function closeWatch(){const p=document.getElementById('player');p.pause();p.removeAttribute('src');p.load();document.getElementById('watchDialog').close()}
+render();
+</script></body></html>
